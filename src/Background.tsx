@@ -13,25 +13,29 @@ const FullscreenPlane = ({
 }) => {
   const { size } = useThree()
 
-  const shaderMaterial = useMemo(() => {
-    return new ShaderMaterial({
-      uniforms: {
-        u_time: { value: 0.0 },
-        u_resolution: {
-          value: new Vector2(window.innerWidth, window.innerHeight),
+  const shaderMaterial = useMemo(
+    () =>
+      new ShaderMaterial({
+        uniforms: {
+          u_time: { value: 0.0 },
+          u_resolution: { value: new Vector2() },
+          intensity: { value: 0.0 },
         },
-        intensity: { value: 0.0 },
-      },
-      vertexShader,
-      fragmentShader: backgroundFrag,
-    })
-  }, [])
+        vertexShader,
+        fragmentShader: backgroundFrag,
+      }),
+    []
+  )
+
+  // Keep the shader's resolution in sync with the canvas so the pattern
+  // doesn't stretch when the window is resized.
+  useEffect(() => {
+    shaderMaterial.uniforms.u_resolution.value.set(size.width, size.height)
+  }, [shaderMaterial, size.width, size.height])
 
   useFrame(({ clock }) => {
-    if (shaderMaterial) {
-      shaderMaterial.uniforms.u_time.value = clock.getElapsedTime()
-      shaderMaterial.uniforms.intensity.value = intensityRef.current
-    }
+    shaderMaterial.uniforms.u_time.value = clock.getElapsedTime()
+    shaderMaterial.uniforms.intensity.value = intensityRef.current
   })
 
   return (
@@ -41,77 +45,91 @@ const FullscreenPlane = ({
   )
 }
 
+const updateCamera = (
+  camera: OrthographicCamera,
+  size: { width: number; height: number }
+) => {
+  camera.left = -size.width / 2
+  camera.right = size.width / 2
+  camera.top = size.height / 2
+  camera.bottom = -size.height / 2
+  camera.updateProjectionMatrix()
+}
+
 export const BackgroundCanvas: React.FC<{ soundOn: boolean }> = ({
   soundOn,
 }) => {
   const audioRef = useRef<HTMLAudioElement>(null!)
-  const audioContextRef = useRef<AudioContext>(null!)
+  const audioContextRef = useRef<AudioContext | null>(null)
   const intensityRef = useRef(0)
 
   useEffect(() => {
     if (soundOn) {
-      audioContextRef.current.resume()
+      audioContextRef.current?.resume()
       audioRef.current.play()
-    } else audioRef.current.pause()
+    } else {
+      audioRef.current.pause()
+    }
   }, [soundOn])
 
+  // Route the <audio> element through an AudioWorklet that measures volume,
+  // which drives the shader's `intensity` uniform.
   useEffect(() => {
-    audioContextRef.current = new window.AudioContext()
+    const audioContext = new AudioContext()
+    audioContextRef.current = audioContext
     const audioElement = audioRef.current
-    const clipLevel = 0.98 // Adjust this as needed
-    let node: AudioWorkletNode
+    let node: AudioWorkletNode | undefined
+    // In StrictMode this effect mounts twice; make sure only the live one wires
+    // up the element (it can only ever be attached to one source node).
+    let cancelled = false
 
-    audioContextRef.current.audioWorklet
+    audioContext.audioWorklet
       .addModule(audioWorkletScriptURL)
       .then(() => {
-        const mediaElementSource =
-          audioContextRef.current.createMediaElementSource(audioElement)
-        const gainNode = audioContextRef.current.createGain()
+        if (cancelled) return
 
-        node = new AudioWorkletNode(audioContextRef.current, 'audio-monitor', {
+        const mediaElementSource =
+          audioContext.createMediaElementSource(audioElement)
+        const gainNode = audioContext.createGain()
+
+        node = new AudioWorkletNode(audioContext, 'audio-monitor', {
           parameterData: {
-            clipLevel: clipLevel, // Level at which audio is considered clipped
-            averaging: 0.9, // Averaging factor for smoothing volume measurements
-            clipLag: 750, // Duration to hold the clipping indicator
+            clipLevel: 0.98, // Level at which audio is considered clipped
+            averaging: 0.9, // Smoothing factor for volume measurements
+            clipLag: 750, // Duration (ms) to hold the clipping indicator
           },
         })
 
         node.port.onmessage = event => {
-          const [l, r] = event.data.volume
-          if (l && r) {
-            const value = (l.value + r.value) / 2
-            intensityRef.current = value
+          const volumes: { value: number }[] = event.data.volume
+          if (volumes.length) {
+            intensityRef.current =
+              volumes.reduce((sum, v) => sum + v.value, 0) / volumes.length
           }
         }
 
-        // Split the connection
+        // Send audio both to the speakers and to the volume monitor.
         mediaElementSource.connect(gainNode)
-        gainNode.connect(audioContextRef.current.destination) // Ensure audio is audible
-        gainNode.connect(node) // Connect to audio worklet node
-
-        node.connect(audioContextRef.current.destination) // Connect worklet node to the destination for further processing if needed
+        gainNode.connect(audioContext.destination)
+        gainNode.connect(node)
+        node.connect(audioContext.destination)
       })
-      .catch(console.error)
+      .catch(err => {
+        if (!cancelled) console.error(err)
+      })
 
     return () => {
+      cancelled = true
       if (node) {
         node.disconnect()
         node.port.close()
       }
-      audioContextRef.current.close()
+      audioContext.close()
+      if (audioContextRef.current === audioContext) {
+        audioContextRef.current = null
+      }
     }
   }, [])
-
-  const updateCamera = (
-    camera: OrthographicCamera,
-    size: { width: number; height: number }
-  ) => {
-    camera.left = -size.width / 2
-    camera.right = size.width / 2
-    camera.top = size.height / 2
-    camera.bottom = -size.height / 2
-    camera.updateProjectionMatrix()
-  }
 
   return (
     <>
@@ -136,10 +154,6 @@ export const BackgroundCanvas: React.FC<{ soundOn: boolean }> = ({
 
           window.addEventListener('resize', handleResize)
           handleResize()
-
-          return () => {
-            window.removeEventListener('resize', handleResize)
-          }
         }}
       >
         <FullscreenPlane intensityRef={intensityRef} />

@@ -1,15 +1,8 @@
 #define BG_COLOR vec3(0.05, 0.35, 0.75)
-#define NB_POINTS 100.0
 
 uniform float u_time;
 uniform vec2 u_resolution;
 uniform float intensity;
-
-mat2 Rot(float angle) {
-  float c = cos(angle);
-  float s = sin(angle);
-  return mat2(c, -s, s, c);
-}
 
 vec2 Hash22(vec2 p) {
   vec3 a = fract(p.xyx * vec3(129.23, 348.45, 677.78));
@@ -18,7 +11,7 @@ vec2 Hash22(vec2 p) {
 }
 
 void main() {
-  // Get coords normallized according to Y resolution. Screen displays uv
+  // Get coords normalized according to Y resolution. Screen displays uv
   // between -1/+1
   vec2 uv = (2.0 * gl_FragCoord.xy - u_resolution.xy) / u_resolution.y;
 
@@ -47,10 +40,7 @@ void main() {
       vec2 h = Hash22(id + offset);
       vec2 p = offset + sin(h * (time + 125.87)) * 0.5;
       p -= gv;
-      float d = length(p);
-      if (d < minDist) {
-        minDist = min(minDist, d);
-      }
+      minDist = min(minDist, length(p));
     }
   }
 

@@ -3,7 +3,7 @@ const QUANTUM_SIZE = 128
 class AudioMonitor extends AudioWorkletProcessor {
   constructor() {
     super()
-    this._volume = 0
+    this._volumes = [] // Smoothed volume, per channel
     this._updateIntervalInMS = 25
     this._nextUpdateFrame = this._updateIntervalInMS
   }
@@ -23,12 +23,11 @@ class AudioMonitor extends AudioWorkletProcessor {
     const averaging = parameters.averaging[0]
     const clipLag = parameters.clipLag[0]
     const input = inputs[0]
-    const volumes = input.map((channel, id) => {
-      const samples = channel
+    const volumes = input.map((samples, channel) => {
       let sum = 0
       let isClipping = false
       let lastClip = 0
-      // Calculated the squared-sum.
+      // Calculate the squared sum.
       for (let i = 0; i < samples.length; ++i) {
         if (Math.abs(samples[i]) >= clipLevel) {
           isClipping = true
@@ -44,8 +43,9 @@ class AudioMonitor extends AudioWorkletProcessor {
       // Now smooth this out with the averaging factor applied
       // to the previous sample - take the max here because we
       // want "fast attack, slow release."
-      this._volume = Math.max(rms, this._volume * averaging)
-      return { value: this._volume, clipping: isClipping }
+      const volume = Math.max(rms, (this._volumes[channel] ?? 0) * averaging)
+      this._volumes[channel] = volume
+      return { value: volume, clipping: isClipping }
     })
 
     // Update and sync the volume property with the main thread.
