@@ -26,13 +26,14 @@ const STAR_HITBOX: Rect[] = [
 ]
 
 const params = {
-  waveCount: 20,
-  waveLifeMin: 1.1, // seconds
-  waveLifeMax: 2.7, // seconds
   waveSpeed: 26.8, // units per second
   waveAngle: 26.6, // degrees above due left
-  waveGap: 9, // minimum space between waves, in units
-  starRate: 16, // spawn attempts per second
+  // The waves form a tiled grid. Each row is shifted sideways from the row
+  // below it by waveRowShift, giving a staggered (brick) pattern.
+  waveSpacingX: 110, // distance between neighbouring waves in a row, in units
+  waveSpacingY: 48, // distance between rows, in units
+  waveRowShift: 55, // in units
+  starRate: 4, // spawn attempts per second
   starLifeMin: 0.6, // seconds
   starLifeMax: 1.2, // seconds
   // Photosensitivity limit: at most this many stars appear in any one-second
@@ -40,8 +41,9 @@ const params = {
   starMaxPerSecond: 3,
   starAttack: 0.14, // seconds for a star to grow from nothing to full size
   starRelease: 0.14, // seconds for a star to shrink from full size to nothing before it goes
-  starGap: 6, // minimum space between a star and anything else, in units
-  // Spawn ellipses. Centres are in units from the cluster's top-left.
+  starGap: 6, // space kept clear around a star: other stars avoid it and waves turn off in it, in units
+  // Ellipses that waves fill and stars spawn in. Centres are in units from the
+  // cluster's top-left.
   waveRegionWidth: 1000,
   waveRegionHeight: 405,
   waveRegionCenterX: 325,
@@ -50,7 +52,7 @@ const params = {
   starRegionHeight: 161,
   starRegionCenterX: 324,
   starRegionCenterY: 217.5,
-  spawnTries: 20, // random positions tried per spawn before giving up for this frame
+  spawnTries: 20, // random positions tried per star before giving up
 }
 
 // The original static arrangement, shown when the user prefers reduced motion.
@@ -82,8 +84,8 @@ const STATIC_LAYOUT: { kind: 'wave' | 'star'; x: number; y: number }[] = [
   { kind: 'star', x: 315.8, y: 237.3 },
 ]
 
-/** A wave or star on screen. (x, y) is its current top-left corner. */
-interface Sprite {
+/** A star on screen. (x, y) is its top-left corner. */
+interface Star {
   el: HTMLImageElement
   x: number
   y: number
@@ -92,17 +94,19 @@ interface Sprite {
 }
 
 const sea = document.querySelector<HTMLElement>('.sea')!
-const waves: Sprite[] = []
-const stars: Sprite[] = []
+/** Waves currently inside the wave region, keyed by grid cell ("column,row"). */
+const waves = new Map<string, HTMLImageElement>()
+const stars: Star[] = []
 /** When recent stars appeared, for the per-second limit. */
 const starStarts: number[] = []
 
 /** Random value between two bounds, in either order. */
 const random = (a: number, b: number) => a + Math.random() * (b - a)
 
-function waveVelocity() {
-  const angle = (params.waveAngle * Math.PI) / 180
-  return { x: -params.waveSpeed * Math.cos(angle), y: -params.waveSpeed * Math.sin(angle) }
+const waveAngle = (params.waveAngle * Math.PI) / 180
+const WAVE_VELOCITY = {
+  x: -params.waveSpeed * Math.cos(waveAngle),
+  y: -params.waveSpeed * Math.sin(waveAngle),
 }
 
 function createImg(sprite: typeof WAVE): HTMLImageElement {
@@ -120,41 +124,6 @@ function place(el: HTMLElement, x: number, y: number) {
   el.style.translate = `${x * UNIT}cqw ${y * UNIT}cqw`
 }
 
-interface Ellipse {
-  cx: number
-  cy: number
-  width: number
-  height: number
-}
-
-const waveRegion = (): Ellipse => ({
-  cx: params.waveRegionCenterX,
-  cy: params.waveRegionCenterY,
-  width: params.waveRegionWidth,
-  height: params.waveRegionHeight,
-})
-
-const starRegion = (): Ellipse => ({
-  cx: params.starRegionCenterX,
-  cy: params.starRegionCenterY,
-  width: params.starRegionWidth,
-  height: params.starRegionHeight,
-})
-
-/**
- * Top-left corner for a w × h box whose centre is uniformly random inside the
- * region. The ellipse is shrunk by the box's size so the box stays inside it.
- */
-function randomPositionInEllipse(w: number, h: number, region: Ellipse) {
-  const r = Math.sqrt(Math.random())
-  const angle = Math.random() * 2 * Math.PI
-  const rx = Math.max(0, region.width - w) / 2
-  const ry = Math.max(0, region.height - h) / 2
-  const cx = region.cx + r * Math.cos(angle) * rx
-  const cy = region.cy + r * Math.sin(angle) * ry
-  return { x: cx - w / 2, y: cy - h / 2 }
-}
-
 function overlaps(a: Rect, b: Rect, gap: number) {
   return (
     a.x < b.x + b.w + gap &&
@@ -164,88 +133,96 @@ function overlaps(a: Rect, b: Rect, gap: number) {
   )
 }
 
-/** Bounding box of the area a wave at (x, y) sweeps through over the next `duration` seconds. */
-function waveSweep(wave: Pick<Sprite, 'x' | 'y'>, duration: number): Rect {
-  const v = waveVelocity()
-  const endX = wave.x + v.x * duration
-  const endY = wave.y + v.y * duration
-  const x = Math.min(wave.x, endX)
-  const y = Math.min(wave.y, endY)
-  return {
-    x,
-    y,
-    w: Math.max(wave.x, endX) + WAVE.w - x,
-    h: Math.max(wave.y, endY) + WAVE.h - y,
-  }
-}
-
-function starHits(star: Pick<Sprite, 'x' | 'y'>, rect: Rect) {
+function starHits(star: Pick<Star, 'x' | 'y'>, rect: Rect) {
   return STAR_HITBOX.some((bar) =>
     overlaps({ ...bar, x: star.x + bar.x, y: star.y + bar.y }, rect, params.starGap),
   )
 }
 
 /**
- * Adds a wave somewhere free. Waves all share one velocity, so a wave that
- * starts clear of the others stays clear of them for its whole life.
- * With `midLife`, the wave starts partway through its life (used to fill the
- * scene on load).
+ * Shows a wave at every grid cell whose wave fits inside the wave region at
+ * time t. The grid drifts with WAVE_VELOCITY, so waves appear as their cell
+ * drifts into the region and disappear as it drifts out. A wave touching a
+ * star is turned off (hidden) until it's clear of every star.
  */
-function spawnWave(now: number, midLife = false): boolean {
-  const life = random(params.waveLifeMin, params.waveLifeMax)
-  const born = midLife ? now - Math.random() * life : now
-  const dies = born + life
+function updateWaves(t: number) {
+  const { waveSpacingX: sx, waveSpacingY: sy, waveRowShift: shift } = params
+  // Radii of the ellipse that wave centres must stay within so the whole wave fits.
+  const rx = Math.max(0, params.waveRegionWidth - WAVE.w) / 2
+  const ry = Math.max(0, params.waveRegionHeight - WAVE.h) / 2
+  const driftX = WAVE_VELOCITY.x * t
+  const driftY = WAVE_VELOCITY.y * t
+  const present = new Set<string>()
 
-  for (let i = 0; i < params.spawnTries; i++) {
-    const pos = randomPositionInEllipse(WAVE.w, WAVE.h, waveRegion())
-    const rect = { ...pos, w: WAVE.w, h: WAVE.h }
-    if (waves.some((w) => overlaps({ x: w.x, y: w.y, w: WAVE.w, h: WAVE.h }, rect, params.waveGap))) continue
-    if (stars.some((s) => starHits(s, waveSweep(pos, Math.min(dies, s.dies) - now)))) continue
-
-    const el = createImg(WAVE)
-    el.className = 'wave'
-    place(el, pos.x, pos.y)
-    waves.push({ el, ...pos, born, dies })
-    return true
+  // The centre of the wave in column i, row j is offset from the region's
+  // centre by (i·sx + j·shift + driftX, j·sy + driftY).
+  for (let j = Math.ceil((-ry - driftY) / sy); j * sy + driftY <= ry; j++) {
+    const dy = j * sy + driftY
+    const halfWidth = rx * Math.sqrt(Math.max(0, 1 - (dy / ry) ** 2))
+    const rowOffset = j * shift + driftX
+    for (let i = Math.ceil((-halfWidth - rowOffset) / sx); i * sx + rowOffset <= halfWidth; i++) {
+      const key = `${i},${j}`
+      present.add(key)
+      let el = waves.get(key)
+      if (!el) {
+        el = createImg(WAVE)
+        el.className = 'wave'
+        waves.set(key, el)
+      }
+      const x = params.waveRegionCenterX + i * sx + rowOffset - WAVE.w / 2
+      const y = params.waveRegionCenterY + dy - WAVE.h / 2
+      place(el, x, y)
+      const rect = { x, y, w: WAVE.w, h: WAVE.h }
+      el.style.visibility = stars.some((s) => starHits(s, rect)) ? 'hidden' : ''
+    }
   }
-  return false
+
+  for (const [key, el] of waves) {
+    if (!present.has(key)) {
+      el.remove()
+      waves.delete(key)
+    }
+  }
 }
 
-/** Adds a star somewhere no wave will pass through during its life. */
-function spawnStar(now: number): boolean {
-  const dies = now + random(params.starLifeMin, params.starLifeMax)
+/**
+ * Top-left corner for a w × h box whose centre is uniformly random inside the
+ * star region. The ellipse is shrunk by the box's size so the box stays inside it.
+ */
+function randomStarPosition() {
+  const r = Math.sqrt(Math.random())
+  const angle = Math.random() * 2 * Math.PI
+  const rx = Math.max(0, params.starRegionWidth - STAR.w) / 2
+  const ry = Math.max(0, params.starRegionHeight - STAR.h) / 2
+  return {
+    x: params.starRegionCenterX + r * Math.cos(angle) * rx - STAR.w / 2,
+    y: params.starRegionCenterY + r * Math.sin(angle) * ry - STAR.h / 2,
+  }
+}
 
+/** Adds a star somewhere clear of the other stars. Waves make way for it. */
+function spawnStar(now: number): boolean {
   for (let i = 0; i < params.spawnTries; i++) {
-    const pos = randomPositionInEllipse(STAR.w, STAR.h, starRegion())
+    const pos = randomStarPosition()
     const box = { ...pos, w: STAR.w, h: STAR.h }
     if (stars.some((s) => overlaps({ x: s.x, y: s.y, w: STAR.w, h: STAR.h }, box, params.starGap))) continue
-    if (waves.some((w) => starHits(pos, waveSweep(w, Math.min(dies, w.dies) - now)))) continue
 
     const el = createImg(STAR)
     el.className = 'star'
     place(el, pos.x, pos.y)
     el.style.scale = '0'
-    stars.push({ el, ...pos, born: now, dies })
+    stars.push({ el, ...pos, born: now, dies: now + random(params.starLifeMin, params.starLifeMax) })
     return true
   }
   return false
 }
 
-function removeDead(sprites: Sprite[], now: number) {
-  for (let i = sprites.length - 1; i >= 0; i--) {
-    if (sprites[i].dies <= now) {
-      sprites[i].el.remove()
-      sprites.splice(i, 1)
+function removeDeadStars(now: number) {
+  for (let i = stars.length - 1; i >= 0; i--) {
+    if (stars[i].dies <= now) {
+      stars[i].el.remove()
+      stars.splice(i, 1)
     }
-  }
-}
-
-function moveWaves(dt: number) {
-  const v = waveVelocity()
-  for (const wave of waves) {
-    wave.x += v.x * dt
-    wave.y += v.y * dt
-    place(wave.el, wave.x, wave.y)
   }
 }
 
@@ -270,27 +247,20 @@ function animate() {
   let lastFrame: number | undefined
   let nextStar = 0
 
-  for (let i = 0; i < params.waveCount; i++) spawnWave(clock, true)
-
   const frame = (ms: number) => {
     // Cap the step so returning to a background tab doesn't jump ahead.
     const dt = lastFrame === undefined ? 0 : Math.min((ms - lastFrame) / 1000, 0.1)
     lastFrame = ms
     clock += dt
 
-    moveWaves(dt)
-    removeDead(waves, clock)
-    removeDead(stars, clock)
-    sizeStars(clock)
-
-    while (waves.length < params.waveCount && spawnWave(clock)) {
-      // keep filling until the scene is full or there's no room this frame
-    }
+    removeDeadStars(clock)
     while (starStarts.length > 0 && starStarts[0] <= clock - 1) starStarts.shift()
     while (nextStar <= clock) {
       if (starStarts.length < params.starMaxPerSecond && spawnStar(clock)) starStarts.push(clock)
       nextStar += -Math.log(1 - Math.random()) / params.starRate
     }
+    sizeStars(clock)
+    updateWaves(clock)
 
     requestAnimationFrame(frame)
   }
