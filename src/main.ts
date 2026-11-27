@@ -1,60 +1,61 @@
 import './style.css'
-import heroImg from './assets/hero.png'
-import typescriptLogo from './assets/typescript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.ts'
+import waveUrl from './assets/wave.svg'
+import starUrl from './assets/star.svg'
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${typescriptLogo}" class="framework" alt="TypeScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
-  </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.ts</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+type Kind = 'wave' | 'star'
 
-<div class="ticks"></div>
+const sprites: Record<Kind, { src: string; width: number; height: number }> = {
+  wave: { src: waveUrl, width: 76.87, height: 29.42 },
+  star: { src: starUrl, width: 102, height: 47 },
+}
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://www.typescriptlang.org" target="_blank">
-          <img class="button-icon" src="${typescriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+// Design size of the cluster, in Figma px.
+const SEA_WIDTH = 665
+const SEA_HEIGHT = 333
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+// Top-left corner of each element within the cluster, in Figma px.
+const layout: { kind: Kind; x: number; y: number }[] = [
+  { kind: 'wave', x: 211, y: 0 },
+  { kind: 'wave', x: 512, y: 15 },
+  { kind: 'wave', x: 78, y: 49 },
+  { kind: 'wave', x: 396, y: 51 },
+  { kind: 'wave', x: 292, y: 78 },
+  { kind: 'wave', x: 502, y: 88 },
+  { kind: 'wave', x: 124, y: 114 },
+  { kind: 'wave', x: 577, y: 117 },
+  { kind: 'wave', x: 0, y: 121 },
+  { kind: 'wave', x: 335, y: 133 },
+  { kind: 'wave', x: 211, y: 157 },
+  { kind: 'wave', x: 418, y: 179 },
+  { kind: 'wave', x: 57, y: 180 },
+  { kind: 'wave', x: 292, y: 204 },
+  { kind: 'wave', x: 588, y: 215 },
+  { kind: 'wave', x: 463, y: 235 },
+  { kind: 'wave', x: 33, y: 251 },
+  { kind: 'wave', x: 181, y: 255 },
+  { kind: 'wave', x: 343, y: 303 },
+  { kind: 'star', x: 312.8, y: 12.3 },
+  { kind: 'star', x: 158.8, y: 63.3 },
+  { kind: 'star', x: 416.8, y: 105.3 },
+  { kind: 'star', x: 531.8, y: 167.3 },
+  { kind: 'star', x: 124.8, y: 181.3 },
+  { kind: 'star', x: 315.8, y: 237.3 },
+]
 
-setupCounter(document.querySelector<HTMLButtonElement>('#counter')!)
+function createSprite(kind: Kind, x: number, y: number): HTMLImageElement {
+  const { src, width, height } = sprites[kind]
+  const img = document.createElement('img')
+  img.src = src
+  img.alt = ''
+  img.width = Math.round(width)
+  img.height = Math.round(height)
+  img.className = kind
+  img.style.left = `${(x / SEA_WIDTH) * 100}%`
+  img.style.top = `${(y / SEA_HEIGHT) * 100}%`
+  img.style.width = `${(width / SEA_WIDTH) * 100}%`
+  return img
+}
+
+document
+  .querySelector<HTMLElement>('.sea')!
+  .append(...layout.map(({ kind, x, y }) => createSprite(kind, x, y)))
