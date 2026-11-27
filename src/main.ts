@@ -33,8 +33,11 @@ const params = {
   waveAngle: 26.6, // degrees above due left
   waveGap: 9, // minimum space between waves, in units
   starRate: 16, // spawn attempts per second
-  starLifeMin: 0.18, // seconds
-  starLifeMax: 0.45, // seconds
+  starLifeMin: 0.6, // seconds
+  starLifeMax: 1.2, // seconds
+  // Photosensitivity limit: at most this many stars appear in any one-second
+  // window (WCAG 2.3.1 allows no more than three flashes per second).
+  starMaxPerSecond: 3,
   starAttack: 0.14, // seconds for a star to grow from nothing to full size
   starRelease: 0.14, // seconds for a star to shrink from full size to nothing before it goes
   starGap: 6, // minimum space between a star and anything else, in units
@@ -91,6 +94,8 @@ interface Sprite {
 const sea = document.querySelector<HTMLElement>('.sea')!
 const waves: Sprite[] = []
 const stars: Sprite[] = []
+/** When recent stars appeared, for the per-second limit. */
+const starStarts: number[] = []
 
 /** Random value between two bounds, in either order. */
 const random = (a: number, b: number) => a + Math.random() * (b - a)
@@ -281,8 +286,9 @@ function animate() {
     while (waves.length < params.waveCount && spawnWave(clock)) {
       // keep filling until the scene is full or there's no room this frame
     }
+    while (starStarts.length > 0 && starStarts[0] <= clock - 1) starStarts.shift()
     while (nextStar <= clock) {
-      spawnStar(clock)
+      if (starStarts.length < params.starMaxPerSecond && spawnStar(clock)) starStarts.push(clock)
       nextStar += -Math.log(1 - Math.random()) / params.starRate
     }
 
