@@ -10,15 +10,18 @@ body {
   place-items: center;
 }
 
-/* Wave/star cluster from the Figma "website_elements" frame. Children are
-   positioned in percentages so the arrangement scales with the container. */
+/* Wave/star area from the Figma "website_elements" frame. It's a size
+   container so children can be sized and positioned in cqw and scale with it. */
 .sea {
   position: relative;
   width: min(665px, 92vw);
   aspect-ratio: 665 / 333;
+  container-type: inline-size;
 }
 
 .sea > img {
   position: absolute;
+  left: 0;
+  top: 0;
   height: auto;
 }
