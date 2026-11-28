@@ -17,11 +17,26 @@ body {
   width: min(665px, 92vw);
   aspect-ratio: 665 / 333;
   container-type: inline-size;
+
+  /* Drop shadow on the waves and stars, down and to the right. Offsets and
+     blur are in design units, so the shadow scales with the scene. */
+  --shadow-x: 7.5;
+  --shadow-y: 8;
+  --shadow-blur: 0;
+  --shadow-color: rgb(77 35 205 / 0.2); /* #4d23cd */
 }
 
 .sea > img {
+  --unit: calc(100cqw / 665); /* one design unit */
+
   position: absolute;
   left: 0;
   top: 0;
   height: auto;
+  filter: drop-shadow(
+    calc(var(--shadow-x) * var(--unit))
+    calc(var(--shadow-y) * var(--unit))
+    calc(var(--shadow-blur) * var(--unit))
+    var(--shadow-color)
+  );
 }
