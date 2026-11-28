@@ -33,6 +33,8 @@ const params = {
   waveSpacingX: 110, // distance between neighbouring waves in a row, in units
   waveSpacingY: 48, // distance between rows, in units
   waveRowShift: 55, // in units
+  waveAttack: 0.14, // seconds for a wave to grow from nothing to full size as it turns on
+  waveRelease: 0.14, // seconds for a wave to shrink from full size to nothing as it turns off
   starRate: 4, // spawn attempts per second
   starLifeMin: 0.6, // seconds
   starLifeMax: 1.2, // seconds
@@ -84,7 +86,11 @@ const STATIC_LAYOUT: { kind: 'wave' | 'star'; x: number; y: number }[] = [
   { kind: 'star', x: 315.8, y: 237.3 },
 ]
 
-/** A star on screen. (x, y) is its top-left corner. */
+/**
+ * A star on screen. (x, y) is its top-left corner. It claims its space as soon
+ * as it spawns, but waits until `born` to start growing, so the waves under it
+ * have shrunk out of the way first.
+ */
 interface Star {
   el: HTMLImageElement
   x: number
@@ -93,9 +99,24 @@ interface Star {
   dies: number
 }
 
+/**
+ * A wave in grid cell (i, j). It's on while it's inside the wave region and
+ * clear of every star. `since` is when it last turned on or off, and `from`
+ * is the size it had then, so a change partway through a grow or shrink
+ * carries on from the current size.
+ */
+interface Wave {
+  el: HTMLImageElement
+  i: number
+  j: number
+  on: boolean
+  since: number
+  from: number
+}
+
 const sea = document.querySelector<HTMLElement>('.sea')!
-/** Waves currently inside the wave region, keyed by grid cell ("column,row"). */
-const waves = new Map<string, HTMLImageElement>()
+/** Waves inside the wave region, or shrinking out after leaving it, keyed by grid cell ("i,j"). */
+const waves = new Map<string, Wave>()
 const stars: Star[] = []
 /** When recent stars appeared, for the per-second limit. */
 const starStarts: number[] = []
@@ -139,11 +160,19 @@ function starHits(star: Pick<Star, 'x' | 'y'>, rect: Rect) {
   )
 }
 
+/** A wave's size at time t: growing towards full size while on, shrinking to nothing while off. */
+function waveScale(wave: Wave, t: number) {
+  const elapsed = t - wave.since
+  return wave.on
+    ? wave.from + (1 - wave.from) * easeIn(elapsed, params.waveAttack)
+    : wave.from * easeOut(elapsed, params.waveRelease)
+}
+
 /**
- * Shows a wave at every grid cell whose wave fits inside the wave region at
- * time t. The grid drifts with WAVE_VELOCITY, so waves appear as their cell
- * drifts into the region and disappear as it drifts out. A wave touching a
- * star is turned off (hidden) until it's clear of every star.
+ * Keeps a wave at every grid cell whose wave fits inside the wave region at
+ * time t. The grid drifts with WAVE_VELOCITY, so a wave grows in as its cell
+ * drifts into the region and shrinks out as it drifts out. A wave touching a
+ * star also shrinks out, and grows back once it's clear of every star.
  */
 function updateWaves(t: number) {
   const { waveSpacingX: sx, waveSpacingY: sy, waveRowShift: shift } = params
@@ -152,36 +181,44 @@ function updateWaves(t: number) {
   const ry = Math.max(0, params.waveRegionHeight - WAVE.h) / 2
   const driftX = WAVE_VELOCITY.x * t
   const driftY = WAVE_VELOCITY.y * t
-  const present = new Set<string>()
+  const inside = new Set<string>()
 
-  // The centre of the wave in column i, row j is offset from the region's
-  // centre by (i·sx + j·shift + driftX, j·sy + driftY).
+  // The centre of the wave in cell (i, j) is offset from the region's centre
+  // by (i·sx + j·shift + driftX, j·sy + driftY).
   for (let j = Math.ceil((-ry - driftY) / sy); j * sy + driftY <= ry; j++) {
     const dy = j * sy + driftY
     const halfWidth = rx * Math.sqrt(Math.max(0, 1 - (dy / ry) ** 2))
     const rowOffset = j * shift + driftX
     for (let i = Math.ceil((-halfWidth - rowOffset) / sx); i * sx + rowOffset <= halfWidth; i++) {
       const key = `${i},${j}`
-      present.add(key)
-      let el = waves.get(key)
-      if (!el) {
-        el = createImg(WAVE)
+      inside.add(key)
+      if (!waves.has(key)) {
+        const el = createImg(WAVE)
         el.className = 'wave'
-        waves.set(key, el)
+        el.style.scale = '0'
+        waves.set(key, { el, i, j, on: false, since: t, from: 0 })
       }
-      const x = params.waveRegionCenterX + i * sx + rowOffset - WAVE.w / 2
-      const y = params.waveRegionCenterY + dy - WAVE.h / 2
-      place(el, x, y)
-      const rect = { x, y, w: WAVE.w, h: WAVE.h }
-      el.style.visibility = stars.some((s) => starHits(s, rect)) ? 'hidden' : ''
     }
   }
 
-  for (const [key, el] of waves) {
-    if (!present.has(key)) {
-      el.remove()
-      waves.delete(key)
+  for (const [key, wave] of waves) {
+    const x = params.waveRegionCenterX + wave.i * sx + wave.j * shift + driftX - WAVE.w / 2
+    const y = params.waveRegionCenterY + wave.j * sy + driftY - WAVE.h / 2
+    const rect = { x, y, w: WAVE.w, h: WAVE.h }
+    const on = inside.has(key) && !stars.some((s) => starHits(s, rect))
+    if (on !== wave.on) {
+      wave.from = waveScale(wave, t)
+      wave.on = on
+      wave.since = t
     }
+    const scale = waveScale(wave, t)
+    if (scale <= 0 && !inside.has(key)) {
+      wave.el.remove()
+      waves.delete(key)
+      continue
+    }
+    place(wave.el, x, y)
+    wave.el.style.scale = String(scale)
   }
 }
 
@@ -200,7 +237,7 @@ function randomStarPosition() {
   }
 }
 
-/** Adds a star somewhere clear of the other stars. Waves make way for it. */
+/** Adds a star somewhere clear of the other stars. Waves shrink out of its way before it grows in. */
 function spawnStar(now: number): boolean {
   for (let i = 0; i < params.spawnTries; i++) {
     const pos = randomStarPosition()
@@ -211,7 +248,8 @@ function spawnStar(now: number): boolean {
     el.className = 'star'
     place(el, pos.x, pos.y)
     el.style.scale = '0'
-    stars.push({ el, ...pos, born: now, dies: now + random(params.starLifeMin, params.starLifeMax) })
+    const born = now + params.waveRelease
+    stars.push({ el, ...pos, born, dies: born + random(params.starLifeMin, params.starLifeMax) })
     return true
   }
   return false
@@ -228,7 +266,11 @@ function removeDeadStars(now: number) {
 
 /** 0 → 1 over `duration` seconds as `elapsed` grows, easing out. */
 const easeIn = (elapsed: number, duration: number) =>
-  duration > 0 ? 1 - (1 - Math.min(1, elapsed / duration)) ** 3 : 1
+  duration > 0 ? 1 - (1 - Math.min(1, Math.max(0, elapsed / duration))) ** 3 : 1
+
+/** 1 → 0 over `duration` seconds as `elapsed` grows: easeIn mirrored in time. */
+const easeOut = (elapsed: number, duration: number) =>
+  duration > 0 ? easeIn(duration - elapsed, duration) : 0
 
 /**
  * Sizes each star: it grows in over the attack time and shrinks out over the
