@@ -160,7 +160,7 @@ function starHits(star: Pick<Star, 'x' | 'y'>, rect: Rect) {
   )
 }
 
-/** A wave's size at time t: growing towards full size while on, shrinking to nothing while off. */
+/** A wave's height scale at time t: growing towards full height while on, shrinking to nothing while off. */
 function waveScale(wave: Wave, t: number) {
   const elapsed = t - wave.since
   return wave.on
@@ -170,7 +170,7 @@ function waveScale(wave: Wave, t: number) {
 
 /**
  * Keeps a wave at every grid cell whose wave fits inside the wave region at
- * time t. The grid drifts with WAVE_VELOCITY, so a wave grows in as its cell
+ * time t. The grid drifts with WAVE_VELOCITY, so a wave grows in (vertically) as its cell
  * drifts into the region and shrinks out as it drifts out. A wave touching a
  * star also shrinks out, and grows back once it's clear of every star.
  */
@@ -195,7 +195,7 @@ function updateWaves(t: number) {
       if (!waves.has(key)) {
         const el = createImg(WAVE)
         el.className = 'wave'
-        el.style.scale = '0'
+        el.style.scale = '1 0'
         waves.set(key, { el, i, j, on: false, since: t, from: 0 })
       }
     }
@@ -218,7 +218,7 @@ function updateWaves(t: number) {
       continue
     }
     place(wave.el, x, y)
-    wave.el.style.scale = String(scale)
+    wave.el.style.scale = `1 ${scale}` // full width; only the height grows and shrinks
   }
 }
 
